@@ -4,13 +4,28 @@ import path from "node:path";
 
 const root = path.resolve("dist");
 const types = {
-  ".html": "text/html",
-  ".js": "application/javascript",
-  ".css": "text/css",
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
   ".ico": "image/x-icon",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
 };
+
+function cacheControl(file) {
+  const relative = path.relative(root, file);
+  if (relative.startsWith(`assets${path.sep}`))
+    return "public, max-age=31536000, immutable";
+  return "no-cache";
+}
 
 http
   .createServer(async (req, res) => {
@@ -35,6 +50,7 @@ http
       res.writeHead(200, {
         "Content-Type": types[path.extname(file)] || "application/octet-stream",
         "X-Content-Type-Options": "nosniff",
+        "Cache-Control": cacheControl(file),
       });
       res.end(body);
     } catch {

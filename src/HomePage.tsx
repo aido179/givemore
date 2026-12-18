@@ -5,7 +5,13 @@ import { remainingLabel } from "./lib/voting";
 import { supabase } from "./supabase";
 import type { GroupSummary } from "./types";
 
-export function HomePage({ name }: { name: string }) {
+export function HomePage({
+  name,
+  balanceCents = 0,
+}: {
+  name: string;
+  balanceCents?: number;
+}) {
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [error, setError] = useState("");
 
@@ -28,8 +34,11 @@ export function HomePage({ name }: { name: string }) {
         <p className="eyebrow">Your groups</p>
         <h1>Welcome, {name}.</h1>
         <p>
-          Collective charitable giving starts with a group. Open a group to see
-          the shared fund, choose charities, and follow the round.
+          Collective charitable giving starts with a group. Open a group to
+          share from your balance, choose charities, and follow the round.
+        </p>
+        <p className="notice">
+          Available balance: <strong>{eurosFromCents(balanceCents)}</strong>
         </p>
       </section>
       {error && (
@@ -69,11 +78,7 @@ export function HomePage({ name }: { name: string }) {
           >
             <div>
               <h2>{group.name}</h2>
-              <p>
-                {group.status === "approved"
-                  ? `${eurosFromCents(group.fund_cents)} raised together`
-                  : "Waiting for pilot approval"}
-              </p>
+              <p>{eurosFromCents(group.fund_cents)} raised together</p>
               <p className="meta">
                 {group.member_count} member{group.member_count === 1 ? "" : "s"}
                 {group.voting_closes_at
@@ -81,7 +86,6 @@ export function HomePage({ name }: { name: string }) {
                   : ""}
               </p>
             </div>
-            <span className="status-pill">{group.status}</span>
           </button>
         ))}
       </div>

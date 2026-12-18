@@ -18,8 +18,8 @@ export function RequestGroup({
         <p className="eyebrow">Organic growth</p>
         <h1>Request a new group</h1>
         <p>
-          Group creation needs administrator approval so founder-funded
-          allocations stay controlled. Requesting a group does not automatically
+          Group creation needs administrator approval so pilot balances and
+          group funds stay controlled. Requesting a group does not automatically
           grant funding.
         </p>
       </section>

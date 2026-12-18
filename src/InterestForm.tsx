@@ -13,7 +13,7 @@ export function InterestForm() {
       <h1>Register interest</h1>
       <p>
         Tell us you’d like to join the invitation-only pilot. We are not
-        accepting donations yet.
+        accepting card payments yet.
       </p>
       <form
         className="stack-form"

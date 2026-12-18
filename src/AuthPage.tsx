@@ -60,39 +60,22 @@ export function AuthPage({
               const redirectTo =
                 window.location.origin +
                 (invite ? pathFor({ name: "invite", token: invite }) : "/home");
-              const { error } = signup
+              const { data, error } = signup
                 ? await client.auth.signUp({
                     email,
                     password,
-                    options: {
-                      emailRedirectTo: redirectTo,
-                      data: { full_name: String(fields.get("name")) },
-                    },
+                    options: { emailRedirectTo: redirectTo },
                   })
                 : await client.auth.signInWithPassword({ email, password });
               setLoading(false);
               if (error) onNotice(error.message);
-              else if (signup)
-                onNotice(
-                  "Check your email to confirm your account, then sign in.",
-                );
+              else if (signup && !data.session)
+                onNotice("Account created. Sign in to continue.");
               else if (invite)
                 navigate({ name: "invite", token: invite }, true);
               else navigate({ name: "home" }, true);
             }}
           >
-            {signup && (
-              <label>
-                Your name
-                <input
-                  name="name"
-                  autoComplete="name"
-                  required
-                  maxLength={100}
-                  placeholder="Alex Morgan"
-                />
-              </label>
-            )}
             <label>
               Email address
               <input

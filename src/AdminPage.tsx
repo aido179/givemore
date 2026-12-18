@@ -9,7 +9,6 @@ type Overview = {
   pilotInterest: number;
   groups: number;
   approvedMembers: number;
-  pendingMembers: number;
   allocationsCents: number;
   votesSubmitted: number;
   inviteOpened: number;
@@ -28,20 +27,21 @@ type Overview = {
     fundingLimitCents: number;
     inviteToken: string;
     approvedMembers: number;
-    pendingMembers: number;
     allocatedCents: number;
     roundStatus: string | null;
     roundId: string | null;
   }[];
 };
 
-type PendingMember = {
+type GroupMember = {
   group_id: string;
   group_name: string;
   user_id: string;
   name: string;
   email: string;
+  role: string;
   joined_at: string;
+  balance_cents: number;
   round_id: string | null;
 };
 
@@ -51,33 +51,62 @@ export function AdminPage({
   onNotice: (message: string) => void;
 }) {
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [pending, setPending] = useState<PendingMember[]>([]);
+  const [members, setMembers] = useState<GroupMember[]>([]);
   const [charities, setCharities] = useState<Charity[]>([]);
   const [preview, setPreview] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [balanceEmail, setBalanceEmail] = useState("");
+  const [balanceEuro, setBalanceEuro] = useState("1.00");
+  const [lookedUp, setLookedUp] = useState<{
+    user_id: string;
+    name: string;
+    email: string;
+    balance_cents: number;
+  } | null>(null);
 
   async function refresh() {
     if (!supabase) return;
-    const [stats, members, directory] = await Promise.all([
+    setLoading(true);
+    setLoadError("");
+    const [stats, memberRows, directory] = await Promise.all([
       supabase.rpc("admin_overview"),
-      supabase.rpc("admin_list_pending_members"),
+      supabase.rpc("admin_list_members"),
       supabase.rpc("admin_list_charities"),
     ]);
-    if (stats.error) onNotice(stats.error.message);
-    else setOverview(stats.data as Overview);
-    if (members.error) onNotice(members.error.message);
-    else setPending((members.data || []) as PendingMember[]);
+    if (stats.error) {
+      setLoadError(stats.error.message);
+      onNotice(stats.error.message);
+      setOverview(null);
+    } else setOverview(stats.data as Overview);
+    if (memberRows.error) onNotice(memberRows.error.message);
+    else setMembers((memberRows.data || []) as GroupMember[]);
     if (directory.error) onNotice(directory.error.message);
     else setCharities((directory.data || []) as Charity[]);
+    setLoading(false);
   }
 
   useEffect(() => {
     void refresh();
   }, []);
 
-  if (!overview) {
+  if (loading && !overview) {
     return (
       <div className="page">
         <p>Loading administrator tools…</p>
+      </div>
+    );
+  }
+
+  if (!overview) {
+    return (
+      <div className="page">
+        <p className="notice" role="status">
+          {loadError || "Could not load administrator tools."}
+        </p>
+        <button className="secondary" onClick={() => void refresh()}>
+          Try again
+        </button>
       </div>
     );
   }
@@ -89,7 +118,8 @@ export function AdminPage({
         <h1>Experiment dashboard</h1>
         <p>
           Observed behaviour and stated intentions for the invitation-only
-          pilot. No payment processing lives here.
+          pilot. No payment processing lives here — user balances are
+          admin-managed only.
         </p>
       </section>
 
@@ -98,9 +128,8 @@ export function AdminPage({
           ["Invite opens", overview.inviteOpened],
           ["Accounts", overview.accountsCreated],
           ["Group joins", overview.groupJoins],
-          ["Approved members", overview.approvedMembers],
-          ["Pending members", overview.pendingMembers],
-          ["Founder allocations", eurosFromCents(overview.allocationsCents)],
+          ["Members", overview.approvedMembers],
+          ["Round allocations", eurosFromCents(overview.allocationsCents)],
           ["Vote ballots", overview.votesSubmitted],
           ["Invite shares", overview.inviteShares],
           ["Group requests", overview.groupRequests],
@@ -124,6 +153,140 @@ export function AdminPage({
           . These are intentions, not revenue.
         </p>
       )}
+
+      <section className="panel">
+        <h2>User balances</h2>
+        <p className="meta">
+          Set or credit a member’s available balance. Allocating into a round
+          spends from that balance.
+        </p>
+        <form
+          className="stack-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!supabase) return;
+            const { data, error } = await supabase.rpc(
+              "admin_lookup_user_by_email",
+              { user_email: balanceEmail },
+            );
+            if (error) {
+              onNotice(error.message);
+              setLookedUp(null);
+              return;
+            }
+            const row = (Array.isArray(data) ? data[0] : data) as {
+              user_id: string;
+              name: string;
+              email: string;
+              balance_cents: number;
+            } | null;
+            if (!row) {
+              onNotice("No user found for that email.");
+              setLookedUp(null);
+              return;
+            }
+            setLookedUp(row);
+            setBalanceEuro((row.balance_cents / 100).toFixed(2));
+          }}
+        >
+          <label>
+            Member email
+            <input
+              type="email"
+              value={balanceEmail}
+              onChange={(event) => setBalanceEmail(event.target.value)}
+              required
+              placeholder="member@example.com"
+            />
+          </label>
+          <button className="secondary" type="submit">
+            Look up
+          </button>
+        </form>
+        {lookedUp && (
+          <div className="stack-form" style={{ marginTop: 16 }}>
+            <p>
+              <strong>{lookedUp.name}</strong> · {lookedUp.email}
+              <br />
+              Current balance: {eurosFromCents(lookedUp.balance_cents)}
+            </p>
+            <label>
+              Amount (euro)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={balanceEuro}
+                onChange={(event) => setBalanceEuro(event.target.value)}
+              />
+            </label>
+            <div className="button-row wrap">
+              <button
+                className="primary"
+                type="button"
+                onClick={async () => {
+                  if (!supabase || !lookedUp) return;
+                  const cents = Math.round(Number(balanceEuro) * 100);
+                  if (!Number.isFinite(cents) || cents < 0) {
+                    onNotice("Enter a valid balance.");
+                    return;
+                  }
+                  const { data, error } = await supabase.rpc(
+                    "admin_set_user_balance",
+                    {
+                      member_id: lookedUp.user_id,
+                      new_balance_cents: cents,
+                      note: "Admin set balance",
+                    },
+                  );
+                  if (error) onNotice(error.message);
+                  else {
+                    onNotice(`Balance set to ${eurosFromCents(cents)}.`);
+                    setLookedUp({
+                      ...lookedUp,
+                      balance_cents: Number(data ?? cents),
+                    });
+                  }
+                }}
+              >
+                Set balance
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                onClick={async () => {
+                  if (!supabase || !lookedUp) return;
+                  const cents = Math.round(Number(balanceEuro) * 100);
+                  if (!Number.isFinite(cents) || cents <= 0) {
+                    onNotice("Enter a credit amount greater than zero.");
+                    return;
+                  }
+                  const { data, error } = await supabase.rpc(
+                    "admin_credit_user_balance",
+                    {
+                      member_id: lookedUp.user_id,
+                      amount_cents: cents,
+                      note: "Admin credited balance",
+                    },
+                  );
+                  if (error) onNotice(error.message);
+                  else {
+                    onNotice(`Credited ${eurosFromCents(cents)}.`);
+                    setLookedUp({
+                      ...lookedUp,
+                      balance_cents: Number(
+                        data ?? lookedUp.balance_cents + cents,
+                      ),
+                    });
+                  }
+                }}
+              >
+                Credit amount
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
 
       <section className="panel">
         <h2>Create a pilot group</h2>
@@ -203,54 +366,28 @@ export function AdminPage({
       </section>
 
       <section className="panel">
-        <h2>Pending participants</h2>
-        {pending.length === 0 && <p>No pending joins.</p>}
+        <h2>Participants</h2>
+        <p className="meta">
+          Invite joins are immediate. Groups are limited by participant count;
+          remove someone only if you need to free a place.
+        </p>
+        {members.length === 0 && <p>No participants yet.</p>}
         <ul className="member-list">
-          {pending.map((member) => (
+          {members.map((member) => (
             <li key={`${member.group_id}-${member.user_id}`}>
               <div>
                 <strong>{member.name}</strong>
                 <span>
-                  {member.email} · {member.group_name}
+                  {member.email} · {member.group_name} · {member.role} ·{" "}
+                  {eurosFromCents(member.balance_cents)}
                 </span>
               </div>
               <div className="button-row">
-                <button
-                  className="secondary"
-                  onClick={async () => {
-                    if (!supabase) return;
-                    const { error } = await supabase.rpc(
-                      "admin_approve_member",
-                      {
-                        gid: member.group_id,
-                        member_id: member.user_id,
-                      },
-                    );
-                    if (error) onNotice(error.message);
-                    else {
-                      onNotice("Participant approved.");
-                      void refresh();
-                    }
-                  }}
-                >
-                  Approve
-                </button>
-                {member.round_id && (
+                {member.round_id && member.role === "member" && (
                   <button
-                    className="primary"
+                    className="secondary"
                     onClick={async () => {
-                      if (!supabase) return;
-                      const approve = await supabase.rpc(
-                        "admin_approve_member",
-                        {
-                          gid: member.group_id,
-                          member_id: member.user_id,
-                        },
-                      );
-                      if (approve.error) {
-                        onNotice(approve.error.message);
-                        return;
-                      }
+                      if (!supabase || !member.round_id) return;
                       const { error } = await supabase.rpc(
                         "admin_allocate_contribution",
                         {
@@ -261,12 +398,43 @@ export function AdminPage({
                       );
                       if (error) onNotice(error.message);
                       else {
-                        onNotice("Approved and allocated €1 founder funding.");
+                        onNotice(
+                          "Moved €1 from their balance into this round.",
+                        );
                         void refresh();
                       }
                     }}
                   >
-                    Approve + €1
+                    Allocate €1
+                  </button>
+                )}
+                {member.role === "member" && (
+                  <button
+                    className="secondary"
+                    onClick={async () => {
+                      if (!supabase) return;
+                      if (
+                        !confirm(
+                          `Remove ${member.name} from ${member.group_name}?`,
+                        )
+                      ) {
+                        return;
+                      }
+                      const { error } = await supabase.rpc(
+                        "admin_remove_member",
+                        {
+                          gid: member.group_id,
+                          member_id: member.user_id,
+                        },
+                      );
+                      if (error) onNotice(error.message);
+                      else {
+                        onNotice("Participant removed.");
+                        void refresh();
+                      }
+                    }}
+                  >
+                    Remove
                   </button>
                 )}
               </div>
@@ -282,8 +450,8 @@ export function AdminPage({
             <div>
               <h3>{group.name}</h3>
               <p className="meta">
-                {group.approvedMembers} approved · {group.pendingMembers}{" "}
-                pending · {eurosFromCents(group.allocatedCents)} /{" "}
+                {group.approvedMembers} / {group.member_limit} members ·{" "}
+                {eurosFromCents(group.allocatedCents)} /{" "}
                 {eurosFromCents(group.fundingLimitCents)} allocated
                 {group.roundStatus ? ` · round ${group.roundStatus}` : ""}
               </p>
@@ -299,19 +467,19 @@ export function AdminPage({
                   onClick={async () => {
                     if (!supabase) return;
                     const email = prompt(
-                      "Allocate €1 to which approved member email?",
+                      "Move €1 from which member’s balance into this round?",
                     );
                     if (!email) return;
-                    const members = await supabase.rpc("list_group_members", {
+                    const listed = await supabase.rpc("list_group_members", {
                       gid: group.id,
                     });
-                    const match = (members.data || []).find(
-                      (row: { email: string; status: string }) =>
+                    const match = (listed.data || []).find(
+                      (row: { email: string; status: string; user_id: string }) =>
                         row.email === email.toLowerCase() &&
                         row.status === "approved",
                     );
                     if (!match) {
-                      onNotice("Approved member not found.");
+                      onNotice("Member not found.");
                       return;
                     }
                     const { error } = await supabase.rpc(
@@ -324,12 +492,12 @@ export function AdminPage({
                     );
                     if (error) onNotice(error.message);
                     else {
-                      onNotice("€1 founder allocation added.");
+                      onNotice("€1 moved from their balance into this round.");
                       void refresh();
                     }
                   }}
                 >
-                  Allocate €1
+                  Allocate €1 from balance
                 </button>
               )}
               {group.roundId && group.roundStatus === "open" && (
@@ -432,7 +600,7 @@ export function AdminPage({
                     if (error) onNotice(error.message);
                     else {
                       onNotice(
-                        "New round opened. No automatic founder funding was added.",
+                        "New round opened. Members can share from their balances when ready.",
                       );
                       void refresh();
                     }

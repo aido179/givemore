@@ -16,6 +16,7 @@ export function InvitePage({
   const [status, setStatus] = useState("Loading invitation…");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
 
   useEffect(() => {
     rememberInvite(token);
@@ -42,17 +43,16 @@ export function InvitePage({
 
   async function join() {
     if (!supabase) return;
-    setBusy(true);
-    setNotice("");
     const { data, error } = await supabase.rpc("join_group", {
       invite_token: token,
     });
-    setBusy(false);
-    if (error) setNotice(error.message);
-    else {
-      rememberInvite(null);
-      navigate({ name: "group", id: data }, true);
+    if (error) {
+      setNotice(error.message);
+      return false;
     }
+    rememberInvite(null);
+    navigate({ name: "group", id: data }, true);
+    return true;
   }
 
   return (
@@ -70,20 +70,15 @@ export function InvitePage({
             <p>
               <strong>How it works</strong>
             </p>
-            <ol>
-              <li>Join the group.</li>
-              <li>
-                Once approved, a founder-funded €1 allocation is added for you.
-              </li>
-              <li>
-                Choose up to three charities. The group fund supports the top
-                causes.
-              </li>
-            </ol>
-            <p className="fine-print">
-              Pilot contributions are provided by the founder of givemore.ie.
-              The platform does not accept donations or hold your money.
+            <p>
+              All pilot users receive €1 to donate as they wish. Top-ups are not
+              available yet.
             </p>
+            <ol>
+              <li>Create your account below.</li>
+              <li>Put your €1 into the group fund.</li>
+              <li>Tap the charities you want the group to support.</li>
+            </ol>
             <p>
               {preview.member_count} of {preview.member_limit} places filled
               {preview.spots_left === 0 ? " · group is full" : ""}.
@@ -93,25 +88,112 @@ export function InvitePage({
             <button
               className="primary"
               disabled={busy || preview.spots_left <= 0}
-              onClick={() => void join()}
+              onClick={async () => {
+                setBusy(true);
+                setNotice("");
+                await join();
+                setBusy(false);
+              }}
             >
               {busy ? "Joining…" : "Join this group"}
             </button>
           ) : (
-            <div className="button-row">
-              <button
-                className="primary"
-                onClick={() => navigate({ name: "auth", mode: "signup" })}
-              >
-                Create account to join
-              </button>
-              <button
-                className="secondary"
-                onClick={() => navigate({ name: "auth", mode: "signin" })}
-              >
-                Sign in
-              </button>
-            </div>
+            <section className="invite-auth">
+              <h2>
+                {authMode === "signup"
+                  ? "Create an account to join"
+                  : "Sign in to join"}
+              </h2>
+              {supabase ? (
+                <form
+                  className="stack-form"
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    if (!supabase || preview.spots_left <= 0) return;
+                    setBusy(true);
+                    setNotice("");
+                    const fields = new FormData(event.currentTarget);
+                    const email = String(fields.get("email"));
+                    const password = String(fields.get("password"));
+                    const { data, error } =
+                      authMode === "signup"
+                        ? await supabase.auth.signUp({ email, password })
+                        : await supabase.auth.signInWithPassword({
+                            email,
+                            password,
+                          });
+                    if (error) {
+                      setNotice(error.message);
+                      setBusy(false);
+                      return;
+                    }
+                    if (!data.session) {
+                      setNotice(
+                        "Account created, but no session was returned. Try signing in.",
+                      );
+                      setAuthMode("signin");
+                      setBusy(false);
+                      return;
+                    }
+                    await join();
+                    setBusy(false);
+                  }}
+                >
+                  <label>
+                    Email address
+                    <input
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      placeholder="you@example.com"
+                    />
+                  </label>
+                  <label>
+                    Password
+                    <input
+                      name="password"
+                      type="password"
+                      autoComplete={
+                        authMode === "signup"
+                          ? "new-password"
+                          : "current-password"
+                      }
+                      required
+                      minLength={8}
+                      placeholder="At least 8 characters"
+                    />
+                  </label>
+                  <button
+                    className="primary"
+                    disabled={busy || preview.spots_left <= 0}
+                  >
+                    {busy
+                      ? "One moment…"
+                      : authMode === "signup"
+                        ? "Create account & join"
+                        : "Sign in & join"}
+                  </button>
+                </form>
+              ) : (
+                <p className="notice" role="status">
+                  Supabase is not configured.
+                </p>
+              )}
+              <p className="auth-switch">
+                {authMode === "signup"
+                  ? "Already have an account?"
+                  : "New here?"}{" "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAuthMode(authMode === "signup" ? "signin" : "signup")
+                  }
+                >
+                  {authMode === "signup" ? "Sign in" : "Create an account"}
+                </button>
+              </p>
+            </section>
           )}
         </>
       ) : (

@@ -6,6 +6,7 @@ create table public.profiles (
   name text not null check (length(trim(name)) between 1 and 100),
   email text not null unique,
   is_admin boolean not null default false,
+  balance_cents integer not null default 0 check (balance_cents >= 0),
   created_at timestamptz not null default now()
 );
 

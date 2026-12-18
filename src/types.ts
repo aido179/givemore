@@ -3,6 +3,7 @@ export type Profile = {
   name: string;
   email: string;
   is_admin?: boolean;
+  balance_cents?: number;
 };
 
 export type GroupSummary = {
@@ -62,7 +63,15 @@ export type Dashboard = {
     voters: number;
     myAllocationCents: number;
     myVoteCount: number;
+    myBalanceCents: number;
   };
+  voteTally?: {
+    charityId: string;
+    name: string;
+    category: string;
+    logoUrl: string | null;
+    votes: number;
+  }[];
 };
 
 export type RoundResults = {

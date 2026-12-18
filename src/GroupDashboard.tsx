@@ -5,8 +5,8 @@ import {
   MessageSquareHeart,
   Share2,
   Users,
-  Vote,
 } from "lucide-react";
+import { CharityVoteCollage } from "./CharityVoteCollage";
 import { eurosFromCents } from "./lib/money";
 import {
   INVITE_SHARE_TEXT,
@@ -16,20 +16,26 @@ import {
 } from "./lib/routes";
 import { remainingLabel } from "./lib/voting";
 import { supabase } from "./supabase";
-import type { Dashboard } from "./types";
+import type { Charity, Dashboard } from "./types";
 
 export function GroupDashboard({
   groupId,
   onNotice,
+  onBalanceChange,
 }: {
   groupId: string;
   onNotice: (message: string) => void;
+  onBalanceChange?: () => void;
 }) {
   const [dash, setDash] = useState<Dashboard | null>(null);
+  const [charities, setCharities] = useState<Charity[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [nameDraft, setNameDraft] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState("");
   const [membersOpen, setMembersOpen] = useState(false);
+  const [busyAllocate, setBusyAllocate] = useState(false);
+  const [busyVote, setBusyVote] = useState(false);
   const [members, setMembers] = useState<
     {
       user_id: string;
@@ -44,22 +50,54 @@ export function GroupDashboard({
 
   async function load() {
     if (!supabase) return;
-    const { data, error: loadError } = await supabase.rpc("group_dashboard", {
-      gid: groupId,
-    });
-    if (loadError) setError(loadError.message);
-    else {
-      const payload = data as Dashboard;
-      setDash(payload);
-      setNameDraft(payload.group.name);
-      setDescriptionDraft(payload.group.description);
-      setError("");
+    const [dashboard, directory] = await Promise.all([
+      supabase.rpc("group_dashboard", { gid: groupId }),
+      supabase.rpc("list_active_charities", { search: "" }),
+    ]);
+    if (dashboard.error) {
+      setError(dashboard.error.message);
+      return;
+    }
+    const payload = dashboard.data as Dashboard;
+    setDash(payload);
+    setNameDraft(payload.group.name);
+    setDescriptionDraft(payload.group.description);
+    setCharities((directory.data || []) as Charity[]);
+    setError("");
+    if (payload.round?.id) {
+      const votes = await supabase.rpc("my_votes", {
+        rid: payload.round.id,
+      });
+      if (!votes.error && votes.data) {
+        setSelected(
+          votes.data.map((row: { charity_id: string }) => row.charity_id),
+        );
+      }
+    } else {
+      setSelected([]);
     }
   }
 
   useEffect(() => {
     void load();
   }, [groupId]);
+
+  async function saveVotes(next: string[]) {
+    if (!supabase || !dash?.round) return;
+    setBusyVote(true);
+    const { error: voteError } = await supabase.rpc("save_votes", {
+      rid: dash.round.id,
+      charity_ids: next,
+    });
+    setBusyVote(false);
+    if (voteError) {
+      onNotice(voteError.message);
+      void load();
+      return;
+    }
+    setSelected(next);
+    void load();
+  }
 
   if (error) {
     return (
@@ -84,14 +122,81 @@ export function GroupDashboard({
         token: dash.group.inviteToken,
       })}`
     : "";
-  const pending = dash.membership?.status === "pending";
-  const approved = dash.membership?.status === "approved";
+  const isMember = dash.membership?.status === "approved";
+  const roundOpen = dash.round?.status === "open";
+  const needsAllocate =
+    isMember &&
+    roundOpen &&
+    dash.stats.myAllocationCents === 0;
   const canVote =
-    approved &&
-    dash.round?.status === "open" &&
-    dash.stats.myAllocationCents > 0;
+    isMember && roundOpen && dash.stats.myAllocationCents > 0;
   const isOrganiser =
     dash.membership?.role === "organiser" || Boolean(dash.group.inviteToken);
+  const maxVotes = dash.round?.maxVotesPerMember ?? 3;
+  const voteTally = dash.voteTally || [];
+
+  if (needsAllocate) {
+    const canAfford = (dash.stats.myBalanceCents ?? 0) >= 100;
+    return (
+      <div className="page group-page">
+        <section className="allocate-stage" aria-labelledby="allocate-heading">
+          <p className="eyebrow">{dash.group.name}</p>
+          <h1 id="allocate-heading">Put your €1 in</h1>
+          <p className="allocate-lede">
+            Every pilot member places €1 into the shared fund, then chooses
+            charities together.
+          </p>
+
+          <div className="allocate-amount" aria-hidden="true">
+            <span className="allocate-euro">€1</span>
+          </div>
+
+          <div className="allocate-flow" aria-label="From your balance into the group fund">
+            <div className="allocate-flow-side">
+              <span className="allocate-flow-label">Your balance</span>
+              <strong>{eurosFromCents(dash.stats.myBalanceCents ?? 0)}</strong>
+            </div>
+            <div className="allocate-flow-arrow" aria-hidden="true">
+              <span />
+            </div>
+            <div className="allocate-flow-side">
+              <span className="allocate-flow-label">Group fund</span>
+              <strong>{eurosFromCents(dash.stats.fundCents)}</strong>
+            </div>
+          </div>
+
+          {canAfford ? (
+            <button
+              className="primary allocate-cta"
+              disabled={busyAllocate || !dash.round}
+              onClick={async () => {
+                if (!supabase || !dash.round) return;
+                setBusyAllocate(true);
+                const { error: contributeError } = await supabase.rpc(
+                  "contribute_to_round",
+                  { rid: dash.round.id, amount_cents: 100 },
+                );
+                setBusyAllocate(false);
+                if (contributeError) onNotice(contributeError.message);
+                else {
+                  onNotice("€1 moved into this group’s fund.");
+                  onBalanceChange?.();
+                  void load();
+                }
+              }}
+            >
+              {busyAllocate ? "Moving €1…" : "Add €1 to the group fund"}
+            </button>
+          ) : (
+            <p className="notice allocate-blocked">
+              Your balance is empty. Ask the pilot administrator for a top-up
+              before you can join this round.
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="page group-page">
@@ -119,67 +224,89 @@ export function GroupDashboard({
         )}
       </section>
 
-      {pending && (
+      {isMember && (
         <p className="notice">
-          You’ve joined this group. A platform administrator still needs to
-          approve your place before a founder-funded allocation can be added.
+          Available balance:{" "}
+          <strong>{eurosFromCents(dash.stats.myBalanceCents ?? 0)}</strong>
+          {dash.stats.myAllocationCents > 0
+            ? ` · ${eurosFromCents(dash.stats.myAllocationCents)} in this round`
+            : ""}
         </p>
       )}
 
-      {approved && dash.stats.myAllocationCents > 0 && (
-        <p className="notice">
-          Your {eurosFromCents(dash.stats.myAllocationCents)} pilot contribution
-          has been provided by the founder of givemore.ie. You decide which
-          charities it supports.
-        </p>
+      {canVote && (
+        <section className="vote-section">
+          <div className="vote-section-head">
+            <div>
+              <p className="eyebrow">Choose charities</p>
+              <h2>Tap up to {maxVotes}</h2>
+              <p>
+                Your selections save as you tap. The group can see live vote
+                counts below.
+              </p>
+            </div>
+            <p className="meta">
+              {selected.length} of {maxVotes} selected
+              {busyVote ? " · saving…" : ""}
+            </p>
+          </div>
+          <CharityVoteCollage
+            charities={charities}
+            selected={selected}
+            maxVotes={maxVotes}
+            voteTally={voteTally}
+            disabled={busyVote}
+            onToggle={(charityId) => {
+              if (selected.includes(charityId)) {
+                void saveVotes(selected.filter((id) => id !== charityId));
+                return;
+              }
+              if (selected.length >= maxVotes) return;
+              void saveVotes([...selected, charityId]);
+            }}
+          />
+        </section>
       )}
 
-      {approved &&
-        dash.stats.myAllocationCents === 0 &&
-        dash.round?.status === "open" && (
-          <p className="notice">
-            You’re approved. Your founder-funded allocation will appear here
-            once the administrator adds it to this round.
-          </p>
-        )}
-
-      <div className="progress-card">
-        <div>
-          <strong>Voting participation</strong>
-          <p>
+      {voteTally.length > 0 && (
+        <section className="panel">
+          <h2>Votes</h2>
+          <p className="meta">
             {dash.stats.voters} of {dash.stats.approvedMembers} members have
-            chosen charities
+            voted
             {dash.stats.myVoteCount
               ? ` · you selected ${dash.stats.myVoteCount}`
               : ""}
           </p>
-        </div>
-        <div className="progress-bar" aria-hidden="true">
-          <span
-            style={{
-              width: `${
-                dash.stats.approvedMembers
-                  ? Math.min(
-                      100,
-                      (dash.stats.voters / dash.stats.approvedMembers) * 100,
-                    )
-                  : 0
-              }%`,
-            }}
-          />
-        </div>
-      </div>
-
-      {canVote && (
-        <button
-          className="primary wide"
-          onClick={() => navigate({ name: "vote", id: groupId })}
-        >
-          <Vote size={18} />
-          {dash.stats.myVoteCount
-            ? "Update your charities"
-            : "Choose charities"}
-        </button>
+          <div className="progress-bar" aria-hidden="true">
+            <span
+              style={{
+                width: `${
+                  dash.stats.approvedMembers
+                    ? Math.min(
+                        100,
+                        (dash.stats.voters / dash.stats.approvedMembers) * 100,
+                      )
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+          <ul className="winner-list">
+            {voteTally
+              .slice()
+              .sort((a, b) => b.votes - a.votes || a.name.localeCompare(b.name))
+              .map((row) => (
+                <li key={row.charityId}>
+                  <strong>{row.name}</strong>
+                  <span>
+                    {row.votes} vote{row.votes === 1 ? "" : "s"}
+                    {selected.includes(row.charityId) ? " · yours" : ""}
+                  </span>
+                </li>
+              ))}
+          </ul>
+        </section>
       )}
 
       {dash.round?.results && (
@@ -340,7 +467,7 @@ export function GroupDashboard({
                 <div>
                   <strong>{member.name}</strong>
                   <span>
-                    {member.role} · {member.status}
+                    {member.role}
                     {member.has_voted ? " · voted" : ""}
                   </span>
                 </div>

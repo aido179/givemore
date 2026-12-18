@@ -21,6 +21,8 @@ import {
   rememberInvite,
   type Route,
 } from "./lib/routes";
+import { eurosFromCents } from "./lib/money";
+import { applyTheme } from "./lib/themes";
 import { supabase } from "./supabase";
 import type { Profile } from "./types";
 import "./style.css";
@@ -32,6 +34,10 @@ function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [notice, setNotice] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+
+  useEffect(() => {
+    applyTheme("atlantic");
+  }, []);
 
   useEffect(() => {
     const onPop = () => setRoute(parseRoute());
@@ -57,23 +63,25 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
+  async function refreshProfile() {
     if (!supabase || !user) {
       setProfile(null);
       return;
     }
-    let cancelled = false;
-    supabase
+    const { data } = await supabase
       .from("profiles")
-      .select("id,name,email,is_admin")
+      .select("id,name,email,is_admin,balance_cents")
       .eq("id", user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!cancelled) setProfile(data as Profile | null);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .maybeSingle();
+    setProfile(data as Profile | null);
+  }
+
+  useEffect(() => {
+    if (!user) {
+      setProfile(null);
+      return;
+    }
+    void refreshProfile();
   }, [user]);
 
   useEffect(() => {
@@ -105,15 +113,6 @@ function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  if (!ready) {
-    return (
-      <div className="loading">
-        <Logo />
-        <p>Loading…</p>
-      </div>
-    );
-  }
-
   const name =
     profile?.name ||
     user?.user_metadata?.full_name ||
@@ -121,105 +120,135 @@ function App() {
     "there";
 
   const authedShell =
-    user && !["landing", "auth", "invite", "interest"].includes(route.name);
+    ready &&
+    user &&
+    !["landing", "auth", "invite", "interest"].includes(route.name);
 
   return (
     <div className={authedShell ? "app" : undefined}>
-      {authedShell && (
-        <header className="topbar">
-          <button
-            className="logo-button"
-            onClick={() => navigate({ name: "home" })}
-          >
-            <Logo compact />
-          </button>
-          <nav className="top-nav">
-            <button
-              className="text-link"
-              onClick={() => navigate({ name: "home" })}
-            >
-              Groups
-            </button>
-            <button
-              className="text-link"
-              onClick={() => navigate({ name: "account" })}
-            >
-              Account
-            </button>
-            {profile?.is_admin && (
+      {!ready ? (
+        <div className="loading">
+          <Logo />
+          <p>Loading…</p>
+        </div>
+      ) : (
+        <>
+          {authedShell && (
+            <header className="topbar">
               <button
-                className="text-link"
-                onClick={() => navigate({ name: "admin" })}
+                className="logo-button"
+                onClick={() => navigate({ name: "home" })}
               >
-                <Shield size={16} /> Admin
+                <Logo compact />
               </button>
-            )}
-            <button
-              className="secondary compact"
-              onClick={async () => {
-                rememberInvite(null);
-                await supabase?.auth.signOut();
-                navigate({ name: "landing" }, true);
-              }}
-            >
-              <LogOut size={16} />
-              Sign out
-            </button>
-          </nav>
-        </header>
-      )}
-      {notice && (
-        <div className="toast" role="status">
-          {notice}
-        </div>
-      )}
-      {route.name === "landing" && <Landing />}
-      {route.name === "interest" && <InterestForm />}
-      {route.name === "auth" && (
-        <AuthPage
-          mode={route.mode}
-          notice={authNotice}
-          onNotice={setAuthNotice}
-        />
-      )}
-      {route.name === "invite" && (
-        <InvitePage token={route.token} user={user} />
-      )}
-      {route.name === "home" && user && <HomePage name={name} />}
-      {route.name === "group" && user && (
-        <GroupDashboard groupId={route.id} onNotice={setNotice} />
-      )}
-      {route.name === "vote" && user && (
-        <VotePage groupId={route.id} onNotice={setNotice} />
-      )}
-      {route.name === "history" && user && (
-        <HistoryPage groupId={route.id} onNotice={setNotice} />
-      )}
-      {route.name === "request-group" && user && (
-        <RequestGroup onNotice={setNotice} />
-      )}
-      {route.name === "admin" &&
-        user &&
-        (profile?.is_admin ? (
-          <AdminPage onNotice={setNotice} />
-        ) : (
-          <div className="page">
-            <p className="notice">Administrator access required.</p>
-          </div>
-        ))}
-      {route.name === "account" && user && (
-        <div className="page">
-          <section className="panel" aria-labelledby="account-heading">
-            <h2 id="account-heading">Your account</h2>
-            <p>{profile?.email || user.email}</p>
-            {profile && (
-              <AccountSettings
-                name={profile.name}
-                onNameSaved={(saved) => setProfile({ ...profile, name: saved })}
-              />
-            )}
-          </section>
-        </div>
+              <nav className="top-nav">
+                <button
+                  className="text-link"
+                  onClick={() => navigate({ name: "home" })}
+                >
+                  Groups
+                </button>
+                <button
+                  className="text-link"
+                  onClick={() => navigate({ name: "account" })}
+                >
+                  Account
+                </button>
+                {profile?.is_admin && (
+                  <button
+                    className="text-link"
+                    onClick={() => navigate({ name: "admin" })}
+                  >
+                    <Shield size={16} /> Admin
+                  </button>
+                )}
+                <button
+                  className="secondary compact"
+                  onClick={async () => {
+                    rememberInvite(null);
+                    await supabase?.auth.signOut();
+                    navigate({ name: "landing" }, true);
+                  }}
+                >
+                  <LogOut size={16} />
+                  Sign out
+                </button>
+              </nav>
+            </header>
+          )}
+          {notice && (
+            <div className="toast" role="status">
+              {notice}
+            </div>
+          )}
+          {route.name === "landing" && <Landing />}
+          {route.name === "interest" && <InterestForm />}
+          {route.name === "auth" && (
+            <AuthPage
+              mode={route.mode}
+              notice={authNotice}
+              onNotice={setAuthNotice}
+            />
+          )}
+          {route.name === "invite" && (
+            <InvitePage token={route.token} user={user} />
+          )}
+          {route.name === "home" && user && (
+            <HomePage
+              name={name}
+              balanceCents={profile?.balance_cents ?? 0}
+            />
+          )}
+          {route.name === "group" && user && (
+            <GroupDashboard
+              groupId={route.id}
+              onNotice={setNotice}
+              onBalanceChange={() => void refreshProfile()}
+            />
+          )}
+          {route.name === "vote" && user && (
+            <VotePage groupId={route.id} onNotice={setNotice} />
+          )}
+          {route.name === "history" && user && (
+            <HistoryPage groupId={route.id} onNotice={setNotice} />
+          )}
+          {route.name === "request-group" && user && (
+            <RequestGroup onNotice={setNotice} />
+          )}
+          {route.name === "admin" &&
+            user &&
+            (profile?.is_admin ? (
+              <AdminPage onNotice={setNotice} />
+            ) : (
+              <div className="page">
+                <p className="notice">Administrator access required.</p>
+              </div>
+            ))}
+          {route.name === "account" && user && (
+            <div className="page">
+              <section className="panel" aria-labelledby="account-heading">
+                <h2 id="account-heading">Your account</h2>
+                <p>{profile?.email || user.email}</p>
+                <p className="notice">
+                  Available balance:{" "}
+                  <strong>
+                    {eurosFromCents(profile?.balance_cents ?? 0)}
+                  </strong>
+                  . Share it across your groups and causes. In this pilot, only
+                  an administrator can top up balances (no card payments yet).
+                </p>
+                {profile && (
+                  <AccountSettings
+                    name={profile.name}
+                    onNameSaved={(saved) =>
+                      setProfile({ ...profile, name: saved })
+                    }
+                  />
+                )}
+              </section>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
